@@ -1,0 +1,6 @@
+token
+nicbench.local.json
+runs/
+runs-local/
+__pycache__/
+*.pyc

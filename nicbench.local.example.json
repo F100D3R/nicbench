@@ -1,0 +1,6 @@
+{
+  "host": "192.168.1.20",
+  "port": 39450,
+  "token_file": "token",
+  "route": false
+}

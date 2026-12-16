@@ -1,0 +1,15 @@
+[Unit]
+Description=nicbench UDP responder
+After=network-online.target
+
+[Service]
+Type=simple
+User=nicbench
+Group=nicbench
+WorkingDirectory=/opt/nicbench
+ExecStart=/usr/bin/python3 -u /opt/nicbench/nicbench_server.py --token-file /etc/nicbench/token --port 39450 --reply-size 480
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

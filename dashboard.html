@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>nicbench</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Syne:wght@600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg0: #0b0d10;
+      --bg1: #12161c;
+      --line: rgba(255, 255, 255, 0.08);
+      --text: #e8ecef;
+      --muted: #8b959e;
+      --good: #b8f23a;
+      --warn: #ff8a3d;
+      --bad: #ff4d5e;
+      --accent: #7dd3fc;
+      --chart: #b8f23a;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background:
+        radial-gradient(1200px 600px at 12% -10%, rgba(125, 211, 252, 0.08), transparent 55%),
+        radial-gradient(900px 500px at 90% 10%, rgba(184, 242, 58, 0.06), transparent 50%),
+        linear-gradient(180deg, #0f1318 0%, var(--bg0) 45%, #090b0e 100%);
+      color: var(--text);
+      font-family: "IBM Plex Mono", ui-monospace, monospace;
+    }
+    body {
+      padding: 28px clamp(16px, 3vw, 40px) 40px;
+    }
+    .top {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 18px;
+      align-items: end;
+      margin-bottom: 22px;
+    }
+    .brand {
+      font-family: Syne, sans-serif;
+      font-weight: 800;
+      font-size: clamp(42px, 7vw, 72px);
+      letter-spacing: -0.04em;
+      line-height: 0.9;
+      margin: 0;
+    }
+    .brand span { color: var(--good); }
+    .meta {
+      color: var(--muted);
+      font-size: 13px;
+      line-height: 1.55;
+      text-align: right;
+      max-width: 420px;
+    }
+    .meta strong {
+      color: var(--text);
+      font-weight: 500;
+    }
+    .stage {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 18px;
+      flex-wrap: wrap;
+    }
+    .pill {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.03);
+      padding: 8px 12px;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+    }
+    .pill.live { border-color: rgba(184, 242, 58, 0.45); color: var(--good); }
+    .pill.idle { color: var(--muted); }
+    .progress {
+      flex: 1;
+      min-width: 180px;
+      height: 8px;
+      background: rgba(255,255,255,0.06);
+      overflow: hidden;
+    }
+    .progress > i {
+      display: block;
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), var(--good));
+      transition: width 0.25s linear;
+    }
+    .hero {
+      position: relative;
+      border: 1px solid var(--line);
+      background: linear-gradient(180deg, rgba(18,22,28,0.95), rgba(11,13,16,0.98));
+      padding: 18px 18px 10px;
+      margin-bottom: 18px;
+      min-height: 320px;
+    }
+    .hero h2 {
+      margin: 0 0 8px;
+      font-family: Syne, sans-serif;
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    canvas {
+      width: 100%;
+      height: 260px;
+      display: block;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    @media (max-width: 980px) {
+      .metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .top { grid-template-columns: 1fr; }
+      .meta { text-align: left; }
+    }
+    .metric {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.025);
+      padding: 14px 14px 12px;
+      min-height: 92px;
+    }
+    .metric .k {
+      color: var(--muted);
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      margin-bottom: 10px;
+    }
+    .metric .v {
+      font-family: Syne, sans-serif;
+      font-size: clamp(26px, 3vw, 34px);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1;
+    }
+    .metric .u {
+      color: var(--muted);
+      font-size: 12px;
+      margin-top: 8px;
+    }
+    .metric.warn .v { color: var(--warn); }
+    .metric.bad .v { color: var(--bad); }
+    .metric.good .v { color: var(--good); }
+    .bottom {
+      display: grid;
+      grid-template-columns: 1.2fr 0.8fr;
+      gap: 12px;
+    }
+    @media (max-width: 980px) {
+      .bottom { grid-template-columns: 1fr; }
+    }
+    .panel {
+      border: 1px solid var(--line);
+      background: rgba(255,255,255,0.02);
+      padding: 16px;
+    }
+    .panel h3 {
+      margin: 0 0 12px;
+      font-family: Syne, sans-serif;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: top;
+    }
+    th { color: var(--muted); font-weight: 500; }
+    .log {
+      max-height: 260px;
+      overflow: auto;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--muted);
+      white-space: pre-wrap;
+    }
+    .log .ok { color: var(--good); }
+    .log .bad { color: var(--bad); }
+    .conn {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      font-size: 11px;
+      color: var(--muted);
+      border: 1px solid var(--line);
+      background: rgba(0,0,0,0.55);
+      padding: 6px 10px;
+    }
+    .conn.on { color: var(--good); border-color: rgba(184,242,58,0.35); }
+  </style>
+</head>
+<body>
+  <header class="top">
+      <h1 class="brand">nic<span>bench</span></h1>
+    <div class="meta" id="meta">
+      ожидание запуска…
+    </div>
+  </header>
+
+  <div class="stage">
+    <div class="pill idle" id="phasePill">idle</div>
+    <div class="progress" title="прогресс фазы"><i id="bar"></i></div>
+    <div class="pill" id="runPill">run —</div>
+  </div>
+
+  <section class="hero">
+    <h2>RTT live · окно ~1 с, без пересчёта всего прогона</h2>
+    <canvas id="chart" width="1400" height="260"></canvas>
+  </section>
+
+  <section class="metrics">
+    <div class="metric" id="m-med"><div class="k">медиана</div><div class="v" id="v-med">—</div><div class="u">мс</div></div>
+    <div class="metric" id="m-p99"><div class="k">p99</div><div class="v" id="v-p99">—</div><div class="u">мс</div></div>
+    <div class="metric" id="m-jit"><div class="k">джиттер</div><div class="v" id="v-jit">—</div><div class="u">мс · RFC 3550</div></div>
+    <div class="metric" id="m-loss"><div class="k">потери</div><div class="v" id="v-loss">—</div><div class="u" id="u-loss">%</div></div>
+    <div class="metric" id="m-late"><div class="k">опоздания</div><div class="v" id="v-late">—</div><div class="u">%</div></div>
+    <div class="metric" id="m-pps"><div class="k">поток</div><div class="v" id="v-pps">—</div><div class="u" id="u-pps">pps</div></div>
+  </section>
+
+  <section class="bottom">
+    <div class="panel">
+      <h3>Сравнение драйверов</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>драйвер</th><th>N</th><th>медиана</th><th>p99</th><th>потери</th><th>опозд.</th>
+          </tr>
+        </thead>
+        <tbody id="cmpBody">
+          <tr><td colspan="6" style="color:var(--muted)">пока нет сохранённых прогонов</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="panel">
+      <h3>События</h3>
+      <div class="log" id="log"></div>
+    </div>
+  </section>
+
+  <div class="conn" id="conn">SSE: connecting…</div>
+
+  <script>
+    const points = [];
+    const MAX_POINTS = 400;
+    let lastEvent = "";
+    const canvas = document.getElementById("chart");
+    const ctx = canvas.getContext("2d");
+    const logEl = document.getElementById("log");
+
+    function fmt(n, d=2) {
+      if (n === null || n === undefined || Number.isNaN(n)) return "—";
+      return Number(n).toFixed(d);
+    }
+
+    function esc(value) {
+      return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    function tone(el, kind) {
+      el.classList.remove("good", "warn", "bad");
+      if (kind) el.classList.add(kind);
+    }
+
+    function setMetric(id, value, kind) {
+      document.getElementById("v-" + id).textContent = value;
+      tone(document.getElementById("m-" + id), kind);
+    }
+
+    function log(msg, cls="") {
+      const line = document.createElement("div");
+      if (cls) line.className = cls;
+      line.textContent = msg;
+      logEl.prepend(line);
+      while (logEl.childNodes.length > 80) logEl.removeChild(logEl.lastChild);
+    }
+
+    function drawChart() {
+      const dpr = window.devicePixelRatio || 1;
+      const cssW = canvas.clientWidth;
+      const cssH = canvas.clientHeight;
+      if (canvas.width !== Math.floor(cssW * dpr) || canvas.height !== Math.floor(cssH * dpr)) {
+        canvas.width = Math.floor(cssW * dpr);
+        canvas.height = Math.floor(cssH * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      ctx.strokeStyle = "rgba(255,255,255,0.06)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 5; i++) {
+        const y = (cssH - 20) * (i / 4) + 8;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(cssW, y);
+        ctx.stroke();
+      }
+
+      if (points.length < 2) {
+        ctx.fillStyle = "rgba(139,149,158,0.8)";
+        ctx.font = "13px IBM Plex Mono";
+        ctx.fillText("ждём пакеты…", 12, cssH / 2);
+        return;
+      }
+
+      const vals = points.map(p => p.y);
+      let min = Math.min(...vals);
+      let max = Math.max(...vals);
+      if (max - min < 8) {
+        const mid = (max + min) / 2;
+        min = mid - 4;
+        max = mid + 4;
+      }
+      const pad = (max - min) * 0.12;
+      min -= pad;
+      max += pad;
+
+      const x0 = 8, x1 = cssW - 8, y0 = 8, y1 = cssH - 22;
+      const t0 = points[0].t, t1 = points[points.length - 1].t || (t0 + 1);
+
+      ctx.beginPath();
+      points.forEach((p, i) => {
+        const x = x0 + ((p.t - t0) / (t1 - t0)) * (x1 - x0);
+        const y = y1 - ((p.y - min) / (max - min)) * (y1 - y0);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = "#b8f23a";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      const last = points[points.length - 1];
+      const lx = x0 + ((last.t - t0) / (t1 - t0)) * (x1 - x0);
+      const ly = y1 - ((last.y - min) / (max - min)) * (y1 - y0);
+      ctx.fillStyle = "#b8f23a";
+      ctx.beginPath();
+      ctx.arc(lx, ly, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = "rgba(139,149,158,0.95)";
+      ctx.font = "11px IBM Plex Mono";
+      ctx.fillText(fmt(max, 1) + " ms", 10, 18);
+      ctx.fillText(fmt(min, 1) + " ms", 10, cssH - 8);
+    }
+
+    function applyState(s) {
+      if (!s) return;
+      document.getElementById("meta").innerHTML =
+        `<strong>${esc(s.label || "—")}</strong><br>` +
+        `${esc(s.nic || "")} ${esc(s.link || "")}<br>` +
+        `${esc(s.host || "")}:${esc(s.port || "")} · ${esc(s.send_size || "?")}↑ / ${esc(s.reply_size || "?")}↓` +
+        (s.context ? `<br>${esc(s.context)}` : "") +
+        (s.dpc_text ? `<br>${esc(s.dpc_text)}` : "");
+
+      const phase = s.phase || "idle";
+      const pill = document.getElementById("phasePill");
+      pill.textContent = phase;
+      pill.className = "pill " + (s.running ? "live" : "idle");
+      document.getElementById("runPill").textContent =
+        s.run && s.runs ? `run ${s.run}/${s.runs}` : "run —";
+      document.getElementById("bar").style.width = `${Math.max(0, Math.min(100, s.progress_pct || 0))}%`;
+
+      setMetric("med", fmt(s.median_ms), null);
+      setMetric("p99", fmt(s.p99_ms), s.p99_ms != null && s.median_ms != null && s.p99_ms > s.median_ms + 20 ? "warn" : null);
+      setMetric("jit", fmt(s.jitter_ms), null);
+      const lossKind = s.loss_pct == null ? null : (s.loss_pct > 1 ? "bad" : (s.loss_pct > 0.3 ? "warn" : "good"));
+      setMetric("loss", fmt(s.loss_pct, 3), lossKind);
+      document.getElementById("u-loss").textContent =
+        s.loss_count != null ? `% · ${s.loss_count} pkt` : "%";
+      const lateKind = s.late_pct == null ? null : (s.late_pct > 15 ? "bad" : (s.late_pct > 5 ? "warn" : "good"));
+      setMetric("late", fmt(s.late_pct), lateKind);
+      setMetric("pps", s.pps_actual != null ? Math.round(s.pps_actual) : "—", null);
+      document.getElementById("u-pps").textContent =
+        s.pps_target != null ? `pps · цель ${s.pps_target}` : "pps";
+
+      if (Array.isArray(s.samples) && s.samples.length) {
+        for (const p of s.samples) {
+          points.push({ t: p.t, y: p.rtt_ms });
+        }
+        while (points.length > MAX_POINTS) points.shift();
+      }
+
+      if (Array.isArray(s.compare)) {
+        const body = document.getElementById("cmpBody");
+        if (!s.compare.length) {
+          body.innerHTML = `<tr><td colspan="6" style="color:var(--muted)">пока нет сохранённых прогонов</td></tr>`;
+        } else {
+          body.innerHTML = s.compare.map(row =>
+            `<tr>
+              <td>${esc(row.label)}</td>
+              <td>${esc(row.n)}</td>
+              <td>${fmt(row.median)}</td>
+              <td>${fmt(row.p99)}</td>
+              <td>${fmt(row.loss, 3)}%</td>
+              <td>${fmt(row.late)}%</td>
+            </tr>`
+          ).join("");
+        }
+      }
+
+      if (s.event && s.event !== lastEvent) {
+        lastEvent = s.event;
+        log(s.event, s.event_class || "");
+      }
+      drawChart();
+    }
+
+    async function boot() {
+      try {
+        const res = await fetch("/api/state");
+        applyState(await res.json());
+      } catch (e) {}
+      const es = new EventSource("/events");
+      const conn = document.getElementById("conn");
+      es.onopen = () => {
+        conn.textContent = "SSE: live";
+        conn.className = "conn on";
+      };
+      es.onerror = () => {
+        conn.textContent = "SSE: reconnecting…";
+        conn.className = "conn";
+      };
+      es.onmessage = (ev) => {
+        try { applyState(JSON.parse(ev.data)); } catch (e) {}
+      };
+    }
+
+    window.addEventListener("resize", drawChart);
+    boot();
+    drawChart();
+  </script>
+</body>
+</html>
