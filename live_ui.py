@@ -3,7 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import queue
+import shutil
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 import webbrowser
@@ -40,6 +45,11 @@ class LiveHub:
             "pps_target": None,
             "samples": [],
             "compare": [],
+            "run_list": [],
+            "score": None,
+            "score_label": "",
+            "score_notes": [],
+            "shutdown": False,
             "event": None,
             "event_class": None,
             "ts": time.time(),
@@ -186,6 +196,91 @@ def start_ui(hub: LiveHub, html_path: Path, host: str = "127.0.0.1", port: int =
     thread = threading.Thread(target=server.serve_forever, name="nicbench-ui", daemon=True)
     thread.start()
     url = f"http://{host}:{bound_port}/"
-    if open_browser:
+    browser = open_app_window(url) if open_browser else None
+    return server, url, browser
+
+
+def _browser_candidates() -> list[Path]:
+    pf = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+    pf86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+    local = os.environ.get("LOCALAPPDATA", "")
+    return [
+        Path(pf) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(pf86) / "Microsoft" / "Edge" / "Application" / "msedge.exe",
+        Path(local) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(pf) / "Google" / "Chrome" / "Application" / "chrome.exe",
+        Path(local) / "BraveSoftware" / "Brave-Browser" / "Application" / "brave.exe",
+    ]
+
+
+def open_app_window(url: str) -> subprocess.Popen | None:
+    """Отдельное окно браузера, которое потом можно закрыть вместе с клиентом."""
+    if sys.platform == "win32":
+        for candidate in _browser_candidates():
+            if not candidate.is_file():
+                continue
+            try:
+                profile = Path(tempfile.mkdtemp(prefix="nicbench-ui-"))
+            except OSError:
+                break
+            try:
+                proc = subprocess.Popen(
+                    [
+                        str(candidate),
+                        f"--app={url}",
+                        f"--user-data-dir={profile}",
+                        "--no-first-run",
+                        "--disable-sync",
+                        "--disable-extensions",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except OSError:
+                shutil.rmtree(profile, ignore_errors=True)
+                continue
+            proc.nicbench_profile = profile  # type: ignore[attr-defined]
+            return proc
+    try:
         webbrowser.open(url)
-    return server, url
+    except OSError:
+        pass
+    return None
+
+
+def close_app_window(proc: subprocess.Popen | None) -> None:
+    if proc is None:
+        return
+    profile = getattr(proc, "nicbench_profile", None)
+    if proc.poll() is None:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+            )
+        else:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+    if profile is not None:
+        shutil.rmtree(profile, ignore_errors=True)
+
+
+def finish_ui(server, browser, hub: LiveHub | None = None) -> None:
+    if hub is not None:
+        try:
+            hub.update(shutdown=True, running=False, event="закрываю дашборд", event_class="ok")
+        except Exception:
+            pass
+        time.sleep(0.45)
+    if server is not None:
+        try:
+            server.shutdown()
+        except Exception:
+            pass
+    try:
+        close_app_window(browser)
+    except Exception:
+        pass

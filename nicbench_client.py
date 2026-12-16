@@ -31,7 +31,8 @@ from datetime import datetime
 from pathlib import Path
 
 from cpu_sampler import CpuSampler, format_cpu
-from live_ui import LiveHub, start_ui
+from live_ui import LiveHub, finish_ui, start_ui
+from score import present_run, rate_connection
 from snapshot import collect_snapshot
 
 MAGIC = b"CS2P"
@@ -820,8 +821,10 @@ def measure(args: argparse.Namespace, token: bytes, nic: dict, hub: LiveHub | No
                     args.baseline_pps,
                 )
                 baseline_cpu = sampler.take()
+                baseline_score = rate_connection(baseline, baseline_cpu)
                 print_phase(f"редкий {args.baseline_pps} pps", baseline)
                 print(f"    {format_cpu(baseline_cpu)}")
+                print(f"    {score_line(baseline_score)}")
                 if hub:
                     hub.update(
                         median_ms=baseline["rtt_ms"]["median"],
@@ -830,9 +833,12 @@ def measure(args: argparse.Namespace, token: bytes, nic: dict, hub: LiveHub | No
                         loss_pct=baseline["loss_pct"],
                         loss_count=baseline["loss_count"],
                         late_pct=baseline["late_pct"],
+                        score=baseline_score["score"],
+                        score_label=baseline_score["label"],
+                        score_notes=baseline_score["notes"],
                         event=(
                             f"baseline готов · медиана {baseline['rtt_ms']['median']} мс · "
-                            f"потери {baseline['loss_pct']}%"
+                            f"потери {baseline['loss_pct']}% · {baseline_score['label']}"
                         ),
                         event_class="ok",
                     )
@@ -862,9 +868,10 @@ def measure(args: argparse.Namespace, token: bytes, nic: dict, hub: LiveHub | No
                     args.load_pps,
                 )
                 load_cpu = sampler.take()
+                load_score = rate_connection(load, load_cpu)
                 payload = {
                     "tool": "nicbench",
-                    "version": 2,
+                    "version": 3,
                     "started": datetime.now().astimezone().isoformat(timespec="seconds"),
                     "host": args.host,
                     "port": args.port,
@@ -883,14 +890,19 @@ def measure(args: argparse.Namespace, token: bytes, nic: dict, hub: LiveHub | No
                     },
                     "baseline": baseline,
                     "baseline_cpu": baseline_cpu,
+                    "baseline_score": baseline_score,
                     "load": load,
                     "load_cpu": load_cpu,
+                    "score": load_score,
                     "route": route,
                 }
                 path = save_run(args.out, payload, nic, run, args.note)
                 saved.append(payload)
                 print_phase(f"нагрузка {args.load_pps} pps", load)
                 print(f"    {format_cpu(load_cpu)}")
+                print(f"    {score_line(load_score)}")
+                for note in load_score["notes"]:
+                    print(f"      · {note}")
                 if payload["size_mismatch"]:
                     print(f"  ответов другого размера: {payload['size_mismatch']}")
                 print(f"  сохранено {path}")
@@ -903,7 +915,11 @@ def measure(args: argparse.Namespace, token: bytes, nic: dict, hub: LiveHub | No
                         loss_count=load["loss_count"],
                         late_pct=load["late_pct"],
                         dpc_text=format_cpu(load_cpu),
+                        score=load_score["score"],
+                        score_label=load_score["label"],
+                        score_notes=load_score["notes"],
                         compare=compare_rows(load_runs(args.out)),
+                        run_list=run_cards(load_runs(args.out)),
                         progress_pct=100,
                         event=(
                             f"прогон {run} сохранён · медиана {load['rtt_ms']['median']} мс · "
@@ -917,6 +933,26 @@ def measure(args: argparse.Namespace, token: bytes, nic: dict, hub: LiveHub | No
         if hub:
             hub.update(running=False, phase="done", progress_pct=100, event="готово", event_class="ok")
     return saved
+
+
+def score_line(score: dict) -> str:
+    value = score.get("score") if isinstance(score, dict) else None
+    label = (score or {}).get("label") or "нет данных"
+    if value is None:
+        return f"оценка: {label}"
+    return f"оценка {value} / 100 · {label}"
+
+
+def run_cards(runs: list[dict]) -> list[dict]:
+    cards = []
+    for item in runs:
+        try:
+            card = present_run(item)
+        except Exception:
+            continue
+        if card:
+            cards.append(card)
+    return cards
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -1044,27 +1080,36 @@ def main() -> None:
     token = load_token(args.token_file)
     hub = None
     server = None
+    browser = None
     ui_url = None
     saved: list[dict] = []
+    ui_closed = False
+
+    def close_ui() -> None:
+        nonlocal ui_closed
+        if ui_closed:
+            return
+        ui_closed = True
+        finish_ui(server, browser, hub)
+
     if args.ui and not args.preflight_only:
         hub = LiveHub()
         html = Path(__file__).resolve().parent / "dashboard.html"
         try:
-            server, ui_url = start_ui(hub, html, port=args.ui_port, open_browser=True)
+            server, ui_url, browser = start_ui(hub, html, port=args.ui_port, open_browser=True)
             print(f"Дашборд: {ui_url}")
         except OSError as exc:
             print(f"Дашборд не запустился ({exc}). Продолжаю без него.")
             hub = None
             server = None
+            browser = None
     try:
         saved = measure(args, token, nic, hub=hub)
     except BaseException:
-        if server is not None:
-            server.shutdown()
+        close_ui()
         raise
     if not saved:
-        if server is not None:
-            server.shutdown()
+        close_ui()
         return
     print()
     print(f"Итог по {len(saved)} прогонам, драйвер {saved[0].get('label') or '?'}")
@@ -1074,14 +1119,15 @@ def main() -> None:
     if server is not None and ui_url:
         print()
         print(f"Дашборд ещё открыт: {ui_url}")
+        print("Enter — закрыть окно дашборда и выйти.")
         if sys.stdin and sys.stdin.isatty():
             try:
-                input("Enter — закрыть дашборд и выйти... ")
+                input()
             except EOFError:
                 pass
         else:
             time.sleep(2)
-        server.shutdown()
+    close_ui()
 
 
 if __name__ == "__main__":

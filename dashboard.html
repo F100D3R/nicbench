@@ -203,6 +203,58 @@
       padding: 6px 10px;
     }
     .conn.on { color: var(--good); border-color: rgba(184,242,58,0.35); }
+    .hint { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+    .run-row { cursor: pointer; }
+    .run-row:hover td { background: rgba(255,255,255,0.04); }
+    .detail {
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.62);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 28px 16px;
+      z-index: 6;
+      overflow: auto;
+    }
+    .detail.hidden { display: none; }
+    .detail-card {
+      width: min(880px, 100%);
+      background: #12161c;
+      border: 1px solid var(--line);
+      padding: 18px 18px 24px;
+    }
+    .detail-head {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      align-items: flex-start;
+    }
+    .detail-card h3 {
+      font-family: Syne, sans-serif;
+      margin: 0 0 8px;
+    }
+    .detail-card h4 {
+      margin: 16px 0 8px;
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .detail-card button {
+      font: inherit;
+      color: var(--text);
+      background: transparent;
+      border: 1px solid var(--line);
+      padding: 6px 10px;
+      cursor: pointer;
+    }
+    .detail-card p { margin: 0 0 8px; line-height: 1.5; }
+    .detail-card table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .detail-card td { padding: 4px 8px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+    .good-text { color: var(--good); }
+    .warn-text { color: var(--warn); }
+    .bad-text { color: var(--bad); }
   </style>
 </head>
 <body>
@@ -217,6 +269,7 @@
     <div class="pill idle" id="phasePill">idle</div>
     <div class="progress" title="прогресс фазы"><i id="bar"></i></div>
     <div class="pill" id="runPill">run —</div>
+    <div class="pill" id="scorePill">оценка —</div>
   </div>
 
   <section class="hero">
@@ -235,14 +288,15 @@
 
   <section class="bottom">
     <div class="panel">
-      <h3>Сравнение драйверов</h3>
+      <h3>Прогоны</h3>
+      <p class="hint">Нажми строку — откроются подробности этого прогона.</p>
       <table>
         <thead>
           <tr>
-            <th>драйвер</th><th>N</th><th>медиана</th><th>p99</th><th>потери</th><th>опозд.</th>
+            <th>время</th><th>драйвер</th><th>медиана</th><th>p99</th><th>потери</th><th>оценка</th>
           </tr>
         </thead>
-        <tbody id="cmpBody">
+        <tbody id="runBody">
           <tr><td colspan="6" style="color:var(--muted)">пока нет сохранённых прогонов</td></tr>
         </tbody>
       </table>
@@ -255,10 +309,97 @@
 
   <div class="conn" id="conn">SSE: connecting…</div>
 
+  <div id="detail" class="detail hidden">
+    <div class="detail-card">
+      <div class="detail-head">
+        <h3 id="detailTitle">Прогон</h3>
+        <button type="button" id="detailClose">закрыть</button>
+      </div>
+      <div id="detailBody"></div>
+    </div>
+  </div>
+
   <script>
     const points = [];
     const MAX_POINTS = 400;
     let lastEvent = "";
+    let runList = [];
+
+    function scoreClass(label) {
+      if (label === "отлично" || label === "хорошо") return "good-text";
+      if (label === "нормально" || label === "так себе") return "warn-text";
+      if (label === "плохо") return "bad-text";
+      return "";
+    }
+
+    function phaseBlock(title, phase) {
+      if (!phase || phase.median == null) return `<h4>${esc(title)}</h4><p>ответов не было</p>`;
+      return `<h4>${esc(title)}</h4><p>` +
+        `медиана ${fmt(phase.median)} мс · p95 ${fmt(phase.p95)} · p99 ${fmt(phase.p99)} · ` +
+        `мин ${fmt(phase.min)} · макс ${fmt(phase.max)} · σ ${fmt(phase.stdev)}<br>` +
+        `джиттер ${fmt(phase.jitter)} мс · потери ${fmt(phase.loss, 3)}% ` +
+        `(${fmt(phase.loss_count, 0)} шт, серия ${fmt(phase.loss_streak, 0)}) · ` +
+        `опоздания ${fmt(phase.late)}% · поток ${fmt(phase.pps_actual, 0)}/${fmt(phase.pps_target, 0)} pps` +
+        `</p>`;
+    }
+
+    function showDetail(card) {
+      const box = document.getElementById("detail");
+      const d = card.detail || {};
+      const nic = d.nic || {};
+      const notes = Array.isArray(d.notes) ? d.notes : [];
+      document.getElementById("detailTitle").textContent =
+        `${card.score == null ? "—" : card.score} / 100 · ${card.score_label || ""} · ${card.label || ""}`;
+      let adv = "";
+      if (Array.isArray(nic.advanced) && nic.advanced.length) {
+        adv = `<table>` + nic.advanced.map(item =>
+          `<tr><td>${esc(item.keyword || item.name || "")}</td><td>${esc(item.name || "")}</td><td>${esc(item.value)}</td></tr>`
+        ).join("") + `</table>`;
+      } else {
+        adv = `<p>свойства карты не сняты</p>`;
+      }
+      let others = "";
+      if (Array.isArray(nic.other_up_adapters) && nic.other_up_adapters.length) {
+        others = `<ul>` + nic.other_up_adapters.map(item =>
+          `<li>${esc(item.name)} · ${esc(item.description || "")} · ${esc(item.driver_file || "")}</li>`
+        ).join("") + `</ul>`;
+      } else {
+        others = `<p>других включённых адаптеров нет</p>`;
+      }
+      let route = `<p>маршрут не снимался</p>`;
+      if (d.route) {
+        const hops = Array.isArray(d.route.hops) ? d.route.hops : [];
+        route = `<p>${esc(d.route.fingerprint || "маршрут без адресов")}</p>` +
+          (hops.length ? `<table>` + hops.map(hop =>
+            `<tr><td>${esc(hop.hop)}</td><td>${esc(hop.ip || "*")}</td><td>${esc((hop.rtt_ms || []).join(" / "))}</td></tr>`
+          ).join("") + `</table>` : "");
+      }
+      const warnings = Array.isArray(nic.warnings) && nic.warnings.length
+        ? `<p>не снято: ${esc(nic.warnings.join("; "))}</p>` : "";
+      document.getElementById("detailBody").innerHTML =
+        `<p class="${scoreClass(card.score_label)}">${esc(notes.join(" · ") || "без комментария")}</p>` +
+        `<p>${esc(String(card.started || "").replace("T", " ").replace(/[+-]\d{2}:\d{2}$/, "").slice(0, 19))}${d.note ? " · " + esc(d.note) : ""} · ${esc(d.host || "")}:${esc(d.port || "")}</p>` +
+        phaseBlock("Нагрузка", d.load) +
+        `<p>${esc(d.load_cpu || "")}</p>` +
+        phaseBlock("Редкий поток", d.baseline) +
+        `<p>оценка редкого потока: ${esc(d.baseline_score)} · ${esc(d.baseline_label || "")}</p>` +
+        `<p>${esc(d.baseline_cpu || "")}</p>` +
+        `<h4>Карта</h4>` +
+        `<p>${esc(nic.name || "")} · ${esc(nic.description || "")}<br>` +
+        `драйвер ${esc(nic.driver_version || "")} · ${esc(nic.driver_file || "")} · ${esc(nic.driver_provider || "")}<br>` +
+        `линк ${esc(nic.link_speed || "")} · ${esc(nic.media || "")} · MTU ${esc(nic.mtu)} · питание ${esc(nic.power_plan || "—")}<br>` +
+        `throttle ${esc(nic.network_throttling_index)} · responsiveness ${esc(nic.system_responsiveness)}</p>` +
+        warnings +
+        `<h4>Свойства карты</h4>` + adv +
+        `<h4>Другие включённые адаптеры</h4>` + others +
+        `<h4>Маршрут</h4>` + route +
+        `<p>ошибки отправки ${esc(d.send_errors ?? 0)} · ответы другого размера ${esc(d.size_mismatch ?? 0)}</p>`;
+      box.classList.remove("hidden");
+    }
+
+    function hideDetail() {
+      document.getElementById("detail").classList.add("hidden");
+    }
     const canvas = document.getElementById("chart");
     const ctx = canvas.getContext("2d");
     const logEl = document.getElementById("log");
@@ -361,6 +502,11 @@
 
     function applyState(s) {
       if (!s) return;
+      if (s.shutdown) {
+        const conn = document.getElementById("conn");
+        if (conn) conn.textContent = "закрываю…";
+        window.close();
+      }
       document.getElementById("meta").innerHTML =
         `<strong>${esc(s.label || "—")}</strong><br>` +
         `${esc(s.nic || "")} ${esc(s.link || "")}<br>` +
@@ -374,6 +520,14 @@
       pill.className = "pill " + (s.running ? "live" : "idle");
       document.getElementById("runPill").textContent =
         s.run && s.runs ? `run ${s.run}/${s.runs}` : "run —";
+      const scorePill = document.getElementById("scorePill");
+      if (s.score == null) {
+        scorePill.textContent = "оценка —";
+        scorePill.className = "pill";
+      } else {
+        scorePill.textContent = `оценка ${s.score} · ${s.score_label || ""}`;
+        scorePill.className = "pill " + (s.score >= 75 ? "live" : "");
+      }
       document.getElementById("bar").style.width = `${Math.max(0, Math.min(100, s.progress_pct || 0))}%`;
 
       setMetric("med", fmt(s.median_ms), null);
@@ -396,19 +550,20 @@
         while (points.length > MAX_POINTS) points.shift();
       }
 
-      if (Array.isArray(s.compare)) {
-        const body = document.getElementById("cmpBody");
-        if (!s.compare.length) {
+      if (Array.isArray(s.run_list)) {
+        runList = s.run_list;
+        const body = document.getElementById("runBody");
+        if (!runList.length) {
           body.innerHTML = `<tr><td colspan="6" style="color:var(--muted)">пока нет сохранённых прогонов</td></tr>`;
         } else {
-          body.innerHTML = s.compare.map(row =>
-            `<tr>
+          body.innerHTML = runList.map((row, index) =>
+            `<tr class="run-row" data-i="${index}">
+              <td>${esc((row.started || "").replace("T", " ").slice(0, 16))}</td>
               <td>${esc(row.label)}</td>
-              <td>${esc(row.n)}</td>
               <td>${fmt(row.median)}</td>
               <td>${fmt(row.p99)}</td>
               <td>${fmt(row.loss, 3)}%</td>
-              <td>${fmt(row.late)}%</td>
+              <td class="${scoreClass(row.score_label)}">${row.score == null ? "—" : esc(row.score)} · ${esc(row.score_label || "")}</td>
             </tr>`
           ).join("");
         }
@@ -441,6 +596,19 @@
       };
     }
 
+    document.getElementById("runBody").addEventListener("click", (event) => {
+      const row = event.target.closest("tr[data-i]");
+      if (!row) return;
+      const card = runList[Number(row.dataset.i)];
+      if (card) showDetail(card);
+    });
+    document.getElementById("detailClose").addEventListener("click", hideDetail);
+    document.getElementById("detail").addEventListener("click", (event) => {
+      if (event.target.id === "detail") hideDetail();
+    });
+    window.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") hideDetail();
+    });
     window.addEventListener("resize", drawChart);
     boot();
     drawChart();
